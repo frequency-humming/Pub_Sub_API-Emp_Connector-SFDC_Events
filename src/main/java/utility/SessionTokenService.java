@@ -19,6 +19,13 @@ import org.xml.sax.Attributes;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
+// Add these imports at the top of SessionTokenService.java
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.eclipse.jetty.client.util.StringContentProvider;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+
 /**
  * The SessionTokenService class is used for logging into the org used by the customer using the
  * Salesforce SOAP API and retrieving the tenandId and session token which will be used to create
@@ -183,4 +190,54 @@ public class SessionTokenService {
         return (ENV_START + "  <urn:login>" + "    <urn:username>" + username + "</urn:username>" + "    <urn:password>"
                 + password + "</urn:password>" + "  </urn:login>" + ENV_END).getBytes("UTF-8");
     }
+
+    // login using oath
+    public APISessionCredentials loginWithConnectedApp(String loginEndpoint, String username, String password,
+                                                       String clientId, String clientSecret) throws Exception {
+
+        String authUrl = loginEndpoint + "/services/oauth2/token";
+
+        String requestBody = String.format(
+                "grant_type=password&client_id=%s&client_secret=%s&username=%s&password=%s",
+                URLEncoder.encode(clientId, StandardCharsets.UTF_8.name()),
+                URLEncoder.encode(clientSecret, StandardCharsets.UTF_8.name()),
+                URLEncoder.encode(username, StandardCharsets.UTF_8.name()),
+                URLEncoder.encode(password, StandardCharsets.UTF_8.name())
+        );
+
+        Request post = httpClient.POST(authUrl);
+        post.content(new StringContentProvider("application/x-www-form-urlencoded", requestBody, StandardCharsets.UTF_8));
+        post.header("Accept", "application/json");
+
+        ContentResponse response = post.send();
+        ObjectMapper mapper = new ObjectMapper();
+
+        if (response.getStatus() == 200) {
+            JsonNode jsonResponse = mapper.readTree(response.getContentAsString());
+            String accessToken = jsonResponse.get("access_token").asText();
+            String instanceUrl = jsonResponse.get("instance_url").asText();
+
+            // Get organization ID from userinfo endpoint
+            String orgId = fetchOrganizationId(instanceUrl, accessToken);
+
+            LOGGER.debug("OAuth2 login successful for org {}", orgId);
+            return new APISessionCredentials(orgId, instanceUrl, accessToken);
+        } else {
+            throw new ConnectException("OAuth2 authentication failed: " + response.getContentAsString());
+        }
+    }
+
+    private String fetchOrganizationId(String instanceUrl, String accessToken) throws Exception {
+        Request get = httpClient.newRequest(instanceUrl + "/services/oauth2/userinfo");
+        get.header("Authorization", "Bearer " + accessToken);
+        get.header("Accept", "application/json");
+
+        ContentResponse response = get.send();
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode jsonResponse = mapper.readTree(response.getContentAsString());
+
+        return jsonResponse.get("organization_id").asText();
+    }
+
+
 }

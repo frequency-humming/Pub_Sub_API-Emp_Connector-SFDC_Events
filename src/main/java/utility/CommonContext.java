@@ -30,12 +30,13 @@ public class CommonContext implements AutoCloseable {
     protected static final Logger logger = LoggerFactory.getLogger(CommonContext.class);
 
     protected final ManagedChannel channel;
-    protected final PubSubGrpc.PubSubStub asyncStub;
-    protected final PubSubGrpc.PubSubBlockingStub blockingStub;
+    protected PubSubGrpc.PubSubStub asyncStub;
+    protected PubSubGrpc.PubSubBlockingStub blockingStub;
 
     protected final HttpClient httpClient;
     protected final SessionTokenService sessionTokenService;
-    protected final CallCredentials callCredentials;
+    protected CallCredentials callCredentials;
+    protected final ExampleConfigurations options;
 
     protected String tenantGuid;
     protected String busTopicName;
@@ -44,6 +45,7 @@ public class CommonContext implements AutoCloseable {
     protected String sessionToken;
 
     public CommonContext(final ExampleConfigurations options) {
+        this.options = options;
         String grpcHost = options.getPubsubHost();
         int grpcPort = options.getPubsubPort();
         logger.info("Using grpcHost {} and grpcPort {}", grpcHost, grpcPort);
@@ -87,13 +89,7 @@ public class CommonContext implements AutoCloseable {
         return httpClient;
     }
 
-    /**
-     * Helper function to setup the CallCredentials of the requests.
-     *
-     * @param options Command line arguments passed.
-     * @return CallCredentials
-     */
-    public CallCredentials setupCallCredentials(ExampleConfigurations options) {
+    /*public CallCredentials setupCallCredentials(ExampleConfigurations options) {
         Map<String,String> lc = ServiceCredential.loginProperties(false);
         if (options.getAccessToken() != null) {
             try {
@@ -109,6 +105,49 @@ public class CommonContext implements AutoCloseable {
             } catch (Exception e) {
                 close();
                 throw new IllegalArgumentException("cannot log in with username/password", e);
+            }
+        } else {
+            logger.warn("Please use either username/password or session token for authentication");
+            close();
+            return null;
+        }
+    }*/
+
+    protected void recreateStubs() {
+        callCredentials = setupCallCredentials(options);
+        sessionToken = ((APISessionCredentials) callCredentials).getToken();
+        Channel interceptedChannel = ClientInterceptors.intercept(channel, new XClientTraceIdClientInterceptor());
+        asyncStub = PubSubGrpc.newStub(interceptedChannel).withCallCredentials(callCredentials);
+        blockingStub = PubSubGrpc.newBlockingStub(interceptedChannel).withCallCredentials(callCredentials);
+    }
+
+    public CallCredentials setupCallCredentials(ExampleConfigurations options) {
+        Map<String,String> lc = ServiceCredential.loginProperties(true); // Changed to true
+        if (options.getAccessToken() != null) {
+            try {
+                return sessionTokenService.loginWithAccessToken(options.getLoginUrl(),
+                        options.getAccessToken(), options.getTenantId());
+            } catch (Exception e) {
+                close();
+                throw new IllegalArgumentException("cannot log in with access token", e);
+            }
+        } else if (lc.get("username") != null && lc.get("password") != null) {
+            try {
+                // Use Connected App if client credentials are available
+                if (lc.get("client") != null && lc.get("secret") != null) {
+                    return sessionTokenService.loginWithConnectedApp(
+                            lc.get("url"),
+                            lc.get("username"),
+                            lc.get("password"),
+                            lc.get("client"),
+                            lc.get("secret"));
+                } else {
+                    return sessionTokenService.login(lc.get("url"), lc.get("username"),
+                            lc.get("password"), options.useProvidedLoginUrl());
+                }
+            } catch (Exception e) {
+                close();
+                throw new IllegalArgumentException("cannot log in", e);
             }
         } else {
             logger.warn("Please use either username/password or session token for authentication");

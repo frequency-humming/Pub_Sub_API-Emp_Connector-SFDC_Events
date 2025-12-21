@@ -35,7 +35,8 @@ public class Parser {
         if(Objects.equals(name, "User_Event__e")){
             Subscribe.service.dataProcess(rec);
         }else if (Objects.equals(name, "LightningUriEventStream") || Objects.equals(name,"GuestUserAnomalyEvent") || Objects.equals(name,"ApiAnomalyEvent")){
-            Subscribe.kafka.sendLogMessage("info",name,rec, "topicLog");
+            //Subscribe.kafka.sendLogMessage("info",name,rec, "topicLog");
+            System.out.println("Not needed");
         }
         System.out.println(Events_Count.keySet());
         System.out.println(Events_Count.get(name));

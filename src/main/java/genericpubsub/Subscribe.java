@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import io.grpc.Metadata;
 import io.grpc.StatusRuntimeException;
+import io.grpc.Status;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericRecord;
 import com.google.protobuf.ByteString;
@@ -48,7 +49,7 @@ public class Subscribe extends CommonContext {
     private volatile ByteString storedReplay;
     private final CountDownLatch subscriptionLatch = new CountDownLatch(1);
     public static DatabaseService service = new DatabaseService();
-    public static KafkaService kafka = new KafkaService();
+    //public static KafkaService kafka = new KafkaService();
     private static final ExecutorService workerThreadPool = Executors.newFixedThreadPool(5);
     private static final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
     private static final SalesforceService client = new SalesforceService();
@@ -173,6 +174,21 @@ public class Subscribe extends CommonContext {
 
                     // Closing the old stream for sanity
                     serverStream.onCompleted();
+
+                    Status status = ((StatusRuntimeException) t).getStatus();
+                    if (status.getCode() == Status.Code.UNAUTHENTICATED ||
+                            (errorCode != null && errorCode.contains("auth"))) {
+                        logger.info("Authentication error detected. Re-authenticating...");
+                        try {
+                            recreateStubs();
+                            logger.info("Re-authentication successful.");
+                        } catch (Exception e) {
+                            logger.error("Re-authentication failed", e);
+                            isActive.set(false);
+                            subscriptionLatch.countDown();
+                            return;
+                        }
+                    }
 
                     ReplayPreset retryReplayPreset = ReplayPreset.LATEST;
                     ByteString retryReplayId = null;
@@ -348,7 +364,7 @@ public class Subscribe extends CommonContext {
             } catch (InterruptedException e) {
                 workerThreadPool.shutdownNow();
             }
-            KafkaService.shutdown();
+            //KafkaService.shutdown();
             DatabaseService.shutdown();
             logger.info("Shutdown complete");
         }));
